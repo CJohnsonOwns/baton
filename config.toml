@@ -1,0 +1,117 @@
+# Baton settings. Restart Baton after changing anything here (stop-baton.ps1, then start-baton.ps1).
+
+port = 8377
+
+# The talk key. One physical key:
+# "right ctrl", "caps lock", "f8", "right alt", "scroll lock", "pause", "insert" ...
+talk_key = "right ctrl"
+
+# "toggle" = a tap turns the microphone on, and everything you say is for Baton until you tap again. Holding the key
+# while you talk works too. "hold" = it only listens while the key is down, and a tap pauses or carries on.
+talk_key_does = "toggle"
+
+# With the microphone on: seconds of quiet that end a request (a complete command ends sooner), and after how many
+# minutes with nothing said it turns itself off, in case you forgot it. 0 = never.
+mic_silence = 1.2
+mic_off_after_minutes = 10
+
+# Say this, after a short pause, to talk with no key held: "Hey computer, open Notepad". It listens
+# until you stop talking. Everything stays on this PC; speech that is not the phrase is dropped
+# unread. A video saying the phrase would trigger it too. "" = talk key only. Another phrase works as well: two
+# words, of which the second is long and not a word you use all day. "hey baton" does well in a quiet room.
+wake_phrase = "hey computer"
+
+# With no key held, a complete command ends the moment you finish it. Anything else ends after this many
+# seconds of quiet. Raise it if you get cut off while thinking; lower it to be quicker.
+wake_silence = 0.8
+
+# Cursor speed. 1.0 is the default glide; 2.0 is twice as fast; 0.5 is slow enough to follow easily.
+speed = 1.0
+
+# Draw the icon at the top of the screen, the checklist and the marks. Turn off to run with no
+# on-screen layer at all.
+overlay = true
+
+# Hide Baton's drawings from screenshots and screen recordings.
+hide_from_capture = false
+
+# Touching the mouse pauses a playing queue. Once your hand has been still for this many seconds it
+# carries on by itself. To keep it paused, say "wait"; to end it, say "stop". 0 = wait for "go".
+auto_resume_seconds = 1.5
+
+# The speech model that turns what you asked for into words. It runs on the graphics card (about 1.6 GB of its
+# memory). When the card is busy, or there is none, a smaller one on the processor takes over; that one also listens
+# for the wake phrase, so games and renders don't slow it down. "processor" = leave the graphics card alone altogether.
+# "off" = neither of them, only the live guess, which mishears a lot.
+speech_model = "large-v3-turbo"
+
+# true = park the cursor and wait for your "go" (or your own click) before Send, Delete, Pay and the like.
+# false = it just clicks. It knows such a button by its words, so it can miss one: watch what it does either way.
+confirm_irreversible = true
+
+# If you take the mouse while a queue is playing and don't hand it back within this many seconds,
+# the queue stops and whoever asked for it is told you took over.
+hand_back_seconds = 45
+
+# Muscle memory: a request that worked before is replayed without asking any AI. Say "forget that"
+# right after a replay to drop it. Remembered requests are in data\memory.json.
+memory = true
+
+# Apps, Windows settings pages and folders known in advance, so "open ..." works without any AI.
+prefill = true
+
+# Keep a short list of what you asked and which pages it used (data\journal.json), so "open that page again" and
+# "what did we do today?" work. It stays on this PC, apart from the last few lines, which the AI
+# you connected is told.
+journal = true
+
+# Ring a soft chime when a timer is up. false = only the orange icon.
+timer_sound = true
+
+# Folders outside your home folder that Baton may read and write directly ("find the invoice", "sort my downloads").
+# Your own (Documents, Desktop, Downloads, Pictures and so on) are always included. Files with keys or passwords stay closed.
+[files]
+folders = []
+
+# Commands Baton may run by name, unseen. Only what is written here, word for word. Baton can't add to it itself.
+# "backup photos" = 'C:\Tools\backup.exe --photos'
+[commands]
+
+# Baton's own AI, for what you ask while no session of yours (Claude Code, Codex) is listening. Which one it is, you
+# choose with: .\connect.ps1. As long as nothing is connected there, nothing of this is used.
+[brain]
+# false = never use it, even if one is connected.
+enabled = true
+
+# Which models do the work. "" = the usual ones for your connection; `.\connect.ps1` shows them. An effort
+# is how hard it thinks before it moves: "low", "medium", "high", "xhigh" or "max". Low is by far the quickest.
+model = ""
+effort = ""
+# Errands: whole jobs that your other AI sessions hand to Baton. "" = the model and effort above.
+errand_model = ""
+errand_effort = ""
+# Work in the background: looking things up, sorting files.
+background_model = ""
+background_effort = ""
+
+# When the quick model has been stopped this many times in a row, or a job has taken this many plans, a stronger one is
+# shown everything and advises. "off" = never.
+expert_model = ""
+expert_after_stuck = 2
+expert_every_queues = 5
+# After a drawing, expert_model compares a picture of it with what you asked for before it is called done.
+check_drawings = true
+
+# The conversation is closed after this many seconds without a request. Speaking to Baton begins a new one.
+idle_seconds = 90
+
+# While it is busy with a job, what you say goes past the quick model first: a change to the job, a separate one, or just
+# a question? false = everything new interrupts the job.
+desk = true
+
+# Models you can ask for by name: "get Sonnet to do it", "use Opus for this", "ask Sol why". They take the whole job over
+# and stay on the line until you say "hang up", or for twice idle_seconds. The quick model also calls one by itself when
+# a job is beyond it. Your connection brings its own; here you can change one or add one: a model id, then the effort.
+[brain.phone]
+# opus = "claude-opus-5-6 high"
+# sol = "gpt-6.2-sol high"

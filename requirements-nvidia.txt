@@ -1,0 +1,9 @@
+# Optional: a larger speech model on an NVIDIA graphics card. Baton works without any of this.
+# The two nvidia packages are NVIDIA's own software under NVIDIA's licence, not part of Baton and not open source:
+# by installing them you accept NVIDIA's terms (see THIRD_PARTY.md).
+#
+#   .venv\Scripts\python -m pip install -r requirements-nvidia.txt
+#   .venv\Scripts\python -m voice.weights --large
+faster-whisper>=1.2
+nvidia-cublas-cu12
+nvidia-cudnn-cu12>=9,<10

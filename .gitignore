@@ -1,0 +1,10 @@
+.venv/
+**/node_modules/
+**/__pycache__/
+logs/
+data/
+voice/model/
+voice/model-quick/
+voice/model-whisper/
+voice/tmp*/
+*.tmp

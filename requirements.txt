@@ -1,0 +1,23 @@
+# Baton daemon. The voice part's own list is in voice\requirements.txt.
+mcp>=2.4,<3
+comtypes>=1.5
+rapidfuzz>=3.10
+numpy>=1.26,<3
+pywin32>=312
+# Baton's own AI, when one is connected (.\connect.ps1): the providers' own libraries, and for "Sign in with
+# ChatGPT" the check of who signed in.
+anthropic>=2.25,<3
+openai>=3.76,<4
+httpx2>=2.18,<3
+pyjwt[crypto]>=2.15
+# Reading text out of pictures (Windows' own recogniser) and looking at windows
+pillow>=11
+winrt-runtime>=4.2
+winrt-Windows.Foundation>=4.2
+winrt-Windows.Foundation.Collections>=4.2
+winrt-Windows.Globalization>=4.2
+winrt-Windows.Graphics.Imaging>=4.2
+winrt-Windows.Media.Ocr>=4.2
+winrt-Windows.Storage.Streams>=4.2
+# Only for tests\hidden_overlay.py
+websockets>=14

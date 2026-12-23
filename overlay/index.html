@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Baton overlay</title>
+<link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <div id="backdrop" hidden></div>
+  <svg id="layers" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none"></svg>
+  <div id="marks"></div>
+  <div id="hints"></div>
+
+  <!-- The dock: a small icon parked at the top of the screen. Everything Baton says comes out of it. -->
+  <div id="dock" data-mode="idle">
+    <div id="top">
+      <canvas id="aura"></canvas>
+      <div id="pill">
+        <span id="orb"><i></i><i></i><i></i></span>
+        <span id="p-wrap"><span id="p-text"></span></span>
+      </div>
+      <div id="chips"></div>
+    </div>
+    <div id="reply" hidden><p id="r-text"></p></div>
+  </div>
+
+  <aside id="rail">
+    <section id="queue" class="card" hidden>
+      <header>
+        <span class="glyph" id="q-glyph"></span>
+        <div id="q-title"><span id="q-who" hidden></span><h1 id="q-goal"></h1></div>
+        <span id="q-count"></span>
+      </header>
+      <div id="q-bar"><i></i></div>
+      <p id="q-note" hidden></p>
+      <ol id="q-steps"></ol>
+      <footer id="q-foot"></footer>
+    </section>
+    <section id="notes" class="card" hidden>
+      <h2>Notes</h2>
+      <ul id="n-list"></ul>
+    </section>
+  </aside>
+
+  <!-- A fuller answer: a list, table, chart or plan. It stays until told to go. -->
+  <section id="sheet" hidden>
+    <header><h1 id="s-title"></h1><button id="s-close" aria-label="Close"></button></header>
+    <div id="s-body"></div>
+  </section>
+  <script src="voice.js"></script>
+  <script src="overlay.js"></script>
+</body>
+</html>

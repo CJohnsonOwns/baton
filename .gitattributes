@@ -1,0 +1,13 @@
+# What users get (git archive, and GitHub's own downloads) leaves these out.
+AGENTS.md export-ignore
+CLAUDE.md export-ignore
+.gitignore export-ignore
+.gitattributes export-ignore
+tests export-ignore
+voice/test_voice.py export-ignore
+voice/waketest.py export-ignore
+voice/benchmark.py export-ignore
+
+* text=auto
+*.ps1 text eol=crlf
+*.onnx binary
