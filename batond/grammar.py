@@ -19,9 +19,10 @@ from rapidfuzz import fuzz
 from . import phone, uia
 from .commands import Act, Commands, Now, Understood, clean, pick_number, polite
 from .executor import Executor
-from .said import Heard, join, only_opener, stop_in, unfinished
+from .said import CHATTER, MINE, Heard, Stop, join, not_for_you, only_opener, stop_in, unfinished
 from .stage import Stage
 from .undo import take_back
+from .wheel import Word
 
 log = logging.getLogger("baton")
 
@@ -76,11 +77,15 @@ SMALL = ("volume", "timer", "ask", "card")      # done on the side, whatever els
 HOLD = 5.0              # a sentence that broke off waits this long for its other half
 ASK_REST = 8.0          # and this much longer once they have been asked for it
 UNSURE = -0.35          # the ear's own doubt (average log-probability): below this a single short word is probably a noise
+MURKY = -0.6            # and below this anything is. (Of 22 real sentences the least certain request had -0.48, the surest stray one -0.49)
+HANDED = 20.0           # a session that is only thinking has this long to come for what was said to it
 AGAIN = re.compile(r"^(?:no|actually|wait|scratch that|never ?mind that|forget that)\b", re.I)
 # After "wait": what they are about to do themselves, rather than something for Baton to do.
 THEIRS = re.compile(r"^(?:let me|i(?:'m| am|'ll| will| need| have| want| got| gotta|'ve)\b|my\b|someone|somebody|there's|hold|just)", re.I)
 BROKE_OFF = ("They broke off there, so this may be only half of what they wanted. If it is clear enough, do it; if not, ask in a few words "
              "what the rest was.")
+TO_THEMSELVES = ("The last thing before this was not meant for you: they were talking to themselves or to somebody else. If you were in the middle of a job, "
+                 "go on with it as if it had not been said. If not, do nothing and reply with only IGNORE.")
 
 
 class Held:
@@ -128,6 +133,8 @@ class Interpreter:
             self.kit.heard = Heard()        # the last minute of speech and what became of it
         self.last: Optional[Understood] = None
         self._mark = None               # kit.last_done as it was when `last` happened: tells which of the two is newer
+        self.sorting = 0                # sentences the desk is thinking about right now
+        self.answering = False          # they began to speak right after a question of Baton's own
         self.kit.repeat = self._repeat
         self.kit.name_last = self._name_last
         if not hasattr(self.kit, "last_done"):
@@ -188,21 +195,36 @@ class Interpreter:
             self._floor(ASK_REST)
             return
         try:
-            self._pass_up(held.words, held.pointing, BROKE_OFF)
+            turn = self.ex.wheel.between() if not self._working() else None
+            if turn is not None:
+                self._whose(turn, held.words, held.pointing, None, BROKE_OFF)
+            else:
+                self._pass_up(held.words, held.pointing, BROKE_OFF)
         except Exception:
             log.exception("could not pass on half a sentence")
 
     def _pass_up(self, raw: str, pointing: str, note: str = "") -> str:
         """To whoever thinks about it: the session that is playing or listening, else the built-in brain."""
+        if not note and self._theirs() and getattr(self.kit, "desk", None) is not None:
+            threading.Thread(target=self._for_them, args=(raw, pointing), name="baton-desk-ask", daemon=True).start()
+            return "upstream"
+        return self._deliver(raw, pointing, note)
+
+    def _theirs(self) -> bool:
+        """Is what is going on a session's, rather than the user's own?"""
+        cur = self.ex.cur
+        return self._errand() is not None or self.ex.busy() and cur is not None and cur.owner != "brain" and cur.tag is not None
+
+    def _deliver(self, raw: str, pointing: str, note: str = "") -> str:
         brain, ex = self._brain(), self.ex
         if self._errand() is not None:
-            if self.kit.errands.user_said(raw, pointing):
+            if self.kit.errands.user_said(raw + (" … (they broke off there)" if note == BROKE_OFF else ""), pointing):
                 return "upstream"                   # the session it is for gets the words, with where it stands
             end = time.monotonic() + 1.0
             while ex.busy() and time.monotonic() < end:
                 time.sleep(0.02)
         if ex.busy() and not (ex.cur is not None and ex.cur.owner == "brain" and brain is not None):
-            ex.hand_back(raw, pointing)
+            ex.hand_back(raw, pointing, note)
         elif not note and getattr(self.kit, "desk", None) is not None and brain is not None and self._working() and not ex.listeners_waiting:
             threading.Thread(target=self._at_the_desk, args=(raw, pointing), name="baton-desk-ask", daemon=True).start()
         elif brain is not None and not ex.listeners_waiting:
@@ -218,14 +240,8 @@ class Interpreter:
         """The hands stand still while this is decided (they stopped when the first word was spoken), and go on unless
         the words are about what they are doing."""
         ex, brain, heard = self.ex, self._brain(), self.kit.heard
-        try:
-            got = self.kit.desk.sort(raw, brain.at_work())
-        except Exception:
-            log.exception("the desk failed")
-            from .desk import Sorted
-            got = Sorted("change")
+        got = self._sorted(raw, brain.at_work)
         if got.what == "stop":
-            from .said import Stop
             self._stop(Stop("stop", ""), raw, pointing, None)
             return
         if got.what == "background":
@@ -253,8 +269,132 @@ class Interpreter:
             heard.fate("answered", raw)
         elif got.what == "ignore":
             heard.fate("taken as not meant for you", raw)
-        if ex.paused == "listening" and not ex.hushed:
-            ex.resume()
+        self._go_on()
+
+    def _sorted(self, raw: str, job: Callable[[], str]):
+        self.sorting += 1
+        try:
+            return self.kit.desk.sort(raw, job())
+        except Exception:
+            log.exception("the desk failed")
+            from .desk import Sorted
+            return Sorted("change")
+        finally:
+            self.sorting -= 1
+
+    def _go_on(self) -> None:
+        if self.ex.paused == "listening" and not self.ex.hushed:
+            self.ex.resume()
+
+    # -- while a session is at the wheel: was that for it, for somebody else, or for nobody? -----------------
+    def _their_job(self, who: str, key: str, doing: str) -> str:
+        """What a session is doing, for the desk."""
+        ex, cur = self.ex, self.ex.cur
+        done = [m.goal for m in list(ex.moves.rows) if m.who.key == key][-6:]
+        out = [f"{who}, another AI session the user has open, is working on the screen for them. Whatever is about its job must reach it (CHANGE)."]
+        if done:
+            out.append("It has done: " + "; ".join(done))
+        if ex.busy() and cur is not None:
+            mark = {"done": "✓", "active": "→ now", "blocked": "✗"}
+            out.append(f"Playing right now: {cur.goal}\n" + "\n".join(f"  {mark.get(s.status, '·')} {s.caption()}" for s in cur.steps[-14:]))
+        else:
+            out.append(f"It is thinking about its next step. The last one was: {doing}")
+        out.append(f"In the window: {uia.window_title(uia.foreground())[:80]}")
+        return "\n".join(out)
+
+    def _for_them(self, raw: str, pointing: str) -> None:
+        """Something was said while a session's queue or errand is going on. Its hands stand still while this is decided.
+        They go on only if the words were plainly for nobody here."""
+        errand, cur = self._errand(), self.ex.cur
+        who = errand.who if errand is not None else cur.who
+        got = self._sorted(raw, lambda: self._their_job(who.name, who.key, errand.goal if errand is not None else cur.goal))
+        if got.what == "stop":
+            self._stop(Stop("stop", ""), raw, pointing, None)
+        elif got.what == "ignore":
+            self._let_pass(raw, "It did not seem to be meant for you")
+            self._go_on()
+        else:
+            turn = self.ex.wheel.between() if not self._working() else None
+            if turn is not None and turn.who.key == who.key:
+                self._keep_for(turn.who, raw, pointing)     # its queue has ended in the meantime
+            else:
+                self._deliver(raw, pointing)
+
+    def _let_pass(self, raw: str, why: str) -> None:
+        """Nothing to drop everything for. Whoever made the plan reads it in the receipt, so it isn't lost either."""
+        log.info("let it pass: %r (%s)", raw, why)
+        self.ex.tell(f'overheard: "{raw}". {why}, so the queue went on')
+
+    def _stray(self, text: str, raw: str, sure: Optional[float]) -> str:
+        """Why these words are no reason to stop what is going on, or ""."""
+        if self.ex.cur is not None and self.ex.cur.status == "waiting_go" or re.search(r"\b(?:no|nope)\b", text):
+            return ""
+        if CHATTER.match(text):
+            return "Only small talk"
+        if sure is None or sure >= MURKY or not self._theirs():
+            return ""
+        from .desk import plainly
+        got = plainly(raw)
+        return "" if got is not None and got.what == "change" else "It was too unclear to act on"
+
+    def _whose(self, turn, raw: str, pointing: str, u: Optional[Understood], note: str = "") -> None:
+        """A session has the wheel and is thinking. Words about its job wait for it; anything else is done as always."""
+        def work() -> None:
+            what = "change"
+            if getattr(self.kit, "desk", None) is not None:
+                what = self._sorted(raw, lambda: self._their_job(turn.who.name, turn.who.key, turn.doing)).what
+            if what == "change":
+                self._keep_for(turn.who, raw, pointing, note)
+            elif what == "stop":
+                self.ex.wheel.stop()
+                self.stage.bubble("Stopped", "warn", ttl=2.5)
+            elif what == "ignore":
+                self.kit.heard.fate("taken as not meant for you", raw)
+                self.ex.wheel.keep(turn.who.key, Word(f'overheard: "{raw}". It did not seem to be meant for you', aside=True))
+            elif note:
+                self._deliver(raw, pointing, note)
+            else:
+                self._onward(u, raw, pointing)
+        threading.Thread(target=work, name="baton-desk-ask", daemon=True).start()
+
+    def _keep_for(self, who, raw: str, pointing: str, note: str = "") -> None:
+        ex, word = self.ex, Word(raw, pointing, note)
+        if ex.busy() and ex.cur is not None and ex.cur.who.key == who.key:
+            ex.hand_back(raw, pointing, note)       # its next queue has just begun
+            return
+        ex.wheel.keep(who.key, word)
+        self.stage.bubble(f"Passed on to {who.name}", "ok", ttl=3.5)
+        self.kit.heard.fate(f"passed on to {who.name}", raw)
+        log.info("kept for %s: %r", who.name, raw)
+
+        def nobody_came() -> None:
+            if ex.wheel.take_back(who.key, word):
+                log.info("%s never came for it: %r", who.name, raw)
+                self._deliver(raw, pointing, note)
+        t = threading.Timer(HANDED, nobody_came)
+        t.daemon = True
+        t.start()
+
+    # -- "sorry, I was talking to myself" --------------------------------------------------------------------
+    def _not_meant(self, rest: str, raw: str, pointing: str, point, sure: Optional[float]) -> str:
+        heard, brain, ex = self.kit.heard, self._brain(), self.ex
+        before = heard.before(raw)
+        heard.fate("they said it was not meant for you")
+        if rest:
+            return self.handle(rest, pointing, point, sure)
+        r = getattr(brain, "req", None)
+        if before and r is not None and not r.dropped and " ".join(r.words.split())[:240] == before:
+            brain.ask(raw, pointing, note=TO_THEMSELVES)        # it is already at work on what was never meant for it
+            return "upstream"
+        note = "the user said they were not talking to you" + (f'. That goes for "{before}" as well' if before else "")
+        turn = ex.wheel.between()
+        if not ex.tell(note) and turn is not None:
+            for w in ex.wheel.hear(turn.who.key):
+                if w.aside or " ".join(w.said.split())[:240] != before:
+                    ex.wheel.keep(turn.who.key, w)
+            ex.wheel.keep(turn.who.key, Word(note, aside=True))
+        self.stage.bubble("All right", "ok", ttl=1.5)
+        return "steer"
 
     # -- stop ------------------------------------------------------------------------------------
     def _working(self) -> bool:
@@ -285,7 +425,7 @@ class Interpreter:
                 brain.drop_later()
         self.stage.bubble("Stopped", "warn", ttl=2.5)
         self.kit.heard.fate("stopped for it")
-        if not rest or theirs:
+        if not rest or theirs or MINE.match(clean(rest)):
             return "steer"
         end = time.monotonic() + 1.0
         while ex.busy() and time.monotonic() < end:
@@ -320,6 +460,22 @@ class Interpreter:
             how = self._stop(stop, raw, pointing, point) if stop else ""
             if how:
                 return how
+        elif not self.dictating and not is_stop(text) and self.ex.wheel.between() is not None:
+            stop = stop_in(raw)                     # a session in the middle of its job, only thinking just now
+            if stop and stop.how == "stop":
+                self.ex.wheel.stop()
+                self.stage.bubble("Stopped", "warn", ttl=2.5)
+                if not stop.rest or MINE.match(clean(stop.rest)):
+                    return "local"
+                raw = stop.rest
+                text = clean(raw)
+        answer, self.answering = self.answering or time.monotonic() < getattr(self.kit, "asked", 0.0), False
+        rest = not_for_you(raw) if not self.dictating else None
+        if rest is not None:
+            return self._not_meant(rest, raw, pointing, point, sure)
+        if answer and self.ex.busy() and self._theirs() and self._errand() is None and self._brain() is not None:
+            self._brain().ask(raw, pointing)        # it answers Baton's own question; what a session is playing goes on meanwhile
+            return "steer"
         if self.ex.wait_next:
             self.ex.wait_next = False
             if is_one_of(text, GO):
@@ -355,9 +511,22 @@ class Interpreter:
             return self._hold(raw, pointing, point)
         brain = self._brain()
         if self._errand() is not None:
+            why = self._stray(text, raw, sure)
+            if why:                                 # its driver is thinking: no reason to call it off
+                self.kit.heard.fate("let pass: " + why.lower())
+                return "steer"
             return self._pass_up(raw, pointing)
         if getattr(self.kit, "desk", None) is not None and brain is not None and self._working() and not self.ex.listeners_waiting:
             return self._pass_up(raw, pointing)     # it is in the middle of something: is this part of it, or apart from it?
+        turn = self.ex.wheel.between() if not (named or answer or self.ex.listeners_waiting or self._working()) else None
+        if turn is not None and not (getattr(self.kit, "known", None) and self.kit.known(raw)):
+            self._whose(turn, raw, pointing, u)
+            return "upstream"
+        return self._onward(u, raw, pointing)
+
+    def _onward(self, u: Understood, raw: str, pointing: str) -> str:
+        """A request for whoever thinks: a session that listens, or the built-in brain."""
+        brain = self._brain()
         if (u.acts and self._sure(u) and brain is not None and not self.ex.listeners_waiting
                 and not (getattr(self.kit, "known", None) and self.kit.known(raw))):
             self._head_start(u, raw, pointing)
@@ -392,7 +561,7 @@ class Interpreter:
             how = self.commands.judge(raw)
             if how == "unsure" and getattr(self.kit, "known", None) and self.kit.known(raw):
                 return "done"
-            return how
+            return "open" if how == "unsure" and unfinished(raw) else how
         except Exception:
             log.exception("could not judge the sentence")
             return "unsure"
@@ -409,6 +578,8 @@ class Interpreter:
         brain = self._brain()
         if brain is None or self.dictating or self.ex.busy() or self._errand() is not None or self.ex.listeners_waiting or self._now is None:
             return
+        if self.ex.wheel.between() is not None or not_for_you(raw) is not None:
+            return                                  # it may well be for the session that is thinking
         if self.held is not None and not AGAIN.match(raw):
             raw = join(self.held.words, raw)
         text = clean(raw)
@@ -470,6 +641,9 @@ class Interpreter:
             return ""                           # carry on and treat it as a fresh request
         elif self._aside(raw):
             pass                                # the sound, a timer, the time: none of the queue's business
+        elif why := self._stray(text, raw, sure):
+            self._let_pass(raw, why)
+            self.kit.heard.fate("let pass: " + why.lower())
         elif unfinished(raw):
             return self._hold(raw, pointing, point)             # the queue stands still until the rest is known
         else:

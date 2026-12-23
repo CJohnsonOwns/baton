@@ -13,7 +13,7 @@ from rapidfuzz import fuzz
 
 MOST = 24                   # names in the glossary; more than this and it starts to be recited
 UNSURE = -0.35              # average log-probability per word piece: real speech is nearly always above this
-HOPELESS = -1.0             # a couple of words read with less certainty than this are noise
+HOPELESS = -1.0             # words read with less certainty than this are noise (the least certain real sentence so far: -0.5)
 # How a window, tab or button is, not what it is called. These sit on screen by the dozen and nobody says them.
 STATES = {"modified", "unmodified", "edited", "saved", "unsaved", "selected", "unselected", "pinned", "unpinned", "minimize", "minimise", "maximize",
           "maximise", "restore", "restore down", "close", "close tab", "close window", "more", "more options", "options", "back", "forward", "reload", "refresh",
@@ -59,7 +59,11 @@ URGENT = {"stop", "no", "wait", "please", "go", "yes", "help", "hey", "now", "it
 def loops(text: str) -> bool:
     """The same thing over and over, more often than a person would say it."""
     ws = words(text)
-    return len(ws) >= 6 and not set(ws) <= URGENT and len(set(ws)) <= len(ws) // 4
+    if set(ws) <= URGENT:
+        return False
+    if len(ws) >= 4 and len(set(ws)) == 1 and getattr(text, "sure", 0.0) < UNSURE:
+        return True                             # "Clip Clip Clip Clip": a chair, a keyboard
+    return len(ws) >= 6 and len(set(ws)) <= len(ws) // 4
 
 
 def muddled(text: Reading, names: list[str]) -> bool:
@@ -67,7 +71,7 @@ def muddled(text: Reading, names: list[str]) -> bool:
     ws = words(text)
     if not ws:
         return False
-    if text.squash > 2.4 and not set(ws) <= URGENT or loops(text):
+    if text.squash > 2.4 and not set(ws) <= URGENT or loops(text) or text.sure < HOPELESS:
         return True
     if text.sure > UNSURE or not names:
         return False
@@ -78,7 +82,7 @@ def muddled(text: Reading, names: list[str]) -> bool:
 
 def better(text: Reading, plain: Reading) -> Reading:
     """The first reading, with names, or the second, without: whichever is real."""
-    if not words(plain) or loops(plain) or (len(words(plain)) <= 2 and plain.sure < HOPELESS):
+    if not words(plain) or loops(plain) or plain.sure < HOPELESS:
         return Reading("", plain.sure, plain.squash, clear=False)
     same = fuzz.ratio(" ".join(words(text)), " ".join(words(plain)))
     return text if same >= 70 and not loops(text) and text.sure > HOPELESS else plain

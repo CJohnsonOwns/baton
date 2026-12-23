@@ -1,6 +1,6 @@
 {
   "name": "baton-overlay",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "Baton's see-through layer: the queue, cursor bubble and marks drawn over everything.",
   "main": "main.js",

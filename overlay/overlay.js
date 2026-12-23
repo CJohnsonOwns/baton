@@ -367,6 +367,8 @@ let replyText = '';
 let replyTimer = null;
 let wasListening = false;
 let dressed = false;            // it has a look, so another one is a change worth showing
+let thinkingSince = 0;          // when somebody began to think (thinking.py); 0 = nobody is
+let thinkTimer = null;
 
 function setPill(text, flowing) {
   if (text === pillText) return;
@@ -446,8 +448,19 @@ function renderDock() {
   }
   // Latched on with the talk key: the same glow, for as long as it lasts, with nothing written beside it.
   $('dock').classList.toggle('open', (open > 0 || !!state.mic) && !state.mode);
+  // Somebody is thinking: that shows at once, whatever else is going on, and after a moment it is written there too.
+  const thinks = mode !== 'listening' && mode !== 'ring' && (mode === 'thinking' || !!state.thinking);
+  thinkingSince = thinks ? thinkingSince || Date.now() : 0;
+  clearTimeout(thinkTimer);
+  if (thinks && !pill && !reply) {
+    const early = 900 - (Date.now() - thinkingSince);
+    if (early > 0) thinkTimer = setTimeout(renderDock, early + 20);
+    else pill = !state.thinking || state.thinking === 'Baton' ? 'Thinking' : `${state.thinking} is thinking`;
+  }
   const dock = $('dock');
   dock.dataset.mode = mode;
+  dock.classList.toggle('thinks', thinks);
+  Voice.ponder(thinks && cursor.here);
   dock.classList.toggle('away', !cursor.here);
   wasListening = mode === 'listening' && !!ear.text;
   setPill(pill, flowing);
@@ -640,6 +653,9 @@ if (window.baton) {
       queue: { ...base.queue, status: 'blocked', note: '', steps: [base.queue.steps[0], { n: 2, say: 'Click “Night light”', status: 'blocked', detail: 'could not find “Night light”. Closest: “Night mode”' }, base.queue.steps[2]] } },
     listening: { ...quiet, ear: { state: 'listening', text: '', key: 'Right Ctrl' } },
     thinking: { ...quiet, ear: { state: 'thinking', text: 'Open display settings and turn on night light.', key: 'Right Ctrl' } },
+    // &at=0.4 holds the spark still at that part of its round
+    pondering: { ...quiet, mic: true, thinking: 'Baton' },
+    opus: { ...quiet, mic: true, thinking: 'Opus 5.6' },
     reply: { ...quiet, bubble: { text: 'Night light is on now, and it will switch itself off at sunrise tomorrow.', tone: 'ok' } },
     done: { ...base, marks: [], bubble: { text: 'Done', tone: 'ok' }, queue: { ...base.queue, status: 'done', steps: base.queue.steps.map((s) => ({ ...s, status: 'done' })) },
       layers: [{ id: 'a', svg: '<path d="M520 420 C 600 380, 660 300, 420 230" fill="none" stroke="#ff6a13" stroke-width="3" stroke-linecap="round"/><text x="530" y="446" fill="#ff6a13" font-size="15" font-weight="700" font-family="Segoe UI">this switch</text>' }] },
@@ -647,10 +663,15 @@ if (window.baton) {
   state = modes[mode] || base;
   cursor = { x: 330, y: 212, here: true };
   render();
+  if (new URLSearchParams(location.search).has('dark')) bd.style.background = '#15171c';
+  if (['thinking', 'pondering', 'opus'].includes(mode) && new URLSearchParams(location.search).has('at')) {
+    thinkingSince = new URLSearchParams(location.search).has('bare') ? Date.now() + 1e6 : 1;      // &bare: before it is written there
+    render();
+    setTimeout(() => Voice.pose(Number(new URLSearchParams(location.search).get('at'))), 700);
+  }
   if (mode === 'talking' || mode === 'sentence') {        // &look=ribbon picks a look, &at=1.3 holds one moment still
     const ask = new URLSearchParams(location.search);
     if (ask.get('look')) Voice.wear(ask.get('look'));
-    if (ask.has('dark')) bd.style.background = '#15171c';
     const tape = document.createElement('script');
     tape.src = 'demo-voice.js';
     tape.onload = () => setTimeout(() => {

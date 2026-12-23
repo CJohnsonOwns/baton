@@ -28,7 +28,7 @@ from .mask import mask
 from .sight import Sight
 from .stage import Stage
 from .undo import take_back
-from .wheel import Caller, nice, owner_of_port
+from .wheel import Caller, Word, nice, owner_of_port
 
 INSTRUCTIONS = """Baton drives this Windows PC for the user: their real mouse cursor, their keyboard, and a see-through layer drawn over the whole screen.
 
@@ -67,7 +67,7 @@ memory = None  # Memory: requests that worked before; set by __main__
 atlas = None   # Atlas: apps, settings pages and folders known in advance; set by __main__
 # The parts the voice commands can use; whatever is missing is simply not offered. Set by __main__.
 def new_kit() -> SimpleNamespace:
-    return SimpleNamespace(memory=None, atlas=None, layouts=None, timers=None, cards=None, journal=None, teach=None, brain=None, floor=None, last_done=None,
+    return SimpleNamespace(memory=None, atlas=None, layouts=None, timers=None, cards=None, journal=None, teach=None, brain=None, floor=None, asked=0.0, last_done=None,
                            mic=None, mic_open=False, heard=None, work=None, ex=None, back=None, desk=None, errands=None, commands_ok=None, folders=None, last_folder="", whens=None)
 
 
@@ -293,6 +293,41 @@ def _shown(ctx: Optional[Context], text: str) -> str:
         return OVER
     if e is not None:
         e.shown.append(text)
+        return text
+    said = executor.wheel.hear(_caller(ctx).key) if ctx is not None else []
+    return mask(_words(said)) + "\n\n" + text if said else text
+
+
+def _words(said: list[Word]) -> str:
+    """What the user said to a session while it was thinking."""
+    out = []
+    for w in said:
+        if w.aside:
+            out.append(f"also: {w.said}")
+            continue
+        out.append(f'user_said: "{w.said}"  ({time.monotonic() - w.at:.0f} s ago, after your last queue: their words outrank your plan)')
+        out += [f"pointing_at: {w.pointing}"] if w.pointing else []
+        out += [f"note: {w.note}"] if w.note else []
+    return "\n".join(out)
+
+
+def _since(me: Caller) -> str:
+    """For the end of a receipt: anything that was said just as the queue ended."""
+    said = executor.wheel.hear(me.key, asides=True)
+    return "\n" + mask(_words(said)) if said else ""
+
+
+def _spoken_first(me: Caller, sight: Sight) -> str:
+    """They said something after this session's last queue: it hears that before anything else of it is played."""
+    said = executor.wheel.hear(me.key)
+    if not said:
+        return ""
+    executor.wheel.touch(me)
+    log.info("%s is told what was said meanwhile", me.name)
+    n = executor.moves.n
+    text = mask(f"status: user_said\nreason: the user spoke after your last queue. Nothing of this one was played.\n{_words(said)}\n"
+                "next: Act on their words. What you had planned may no longer be wanted.\nscreen now:\n") + _screen(sight=sight)
+    sight.upto = n
     return text
 
 
@@ -330,6 +365,9 @@ async def _while_here(ctx: Optional[Context], work, lost=lambda: None) -> Any:
 
 async def _in_turn(ctx: Optional[Context], me: Caller, goal: str, sight: Sight, steps: Optional[list] = None) -> str:
     """Take the wheel, waiting for it if need be. "" = go ahead (and say `wheel.done` after); else what to answer."""
+    said = await asyncio.to_thread(_spoken_first, me, sight)
+    if said:
+        return said
     wheel, lock, over, got = executor.wheel, threading.Lock(), threading.Event(), []
 
     def take():
@@ -428,6 +466,8 @@ def _receipt(r: dict, sight: Optional[Sight] = None) -> str:
         lines.append(f'user_said: "{r["user_said"]}"')
         if r.get("pointing"):
             lines.append(f"pointing_at: {r['pointing']}")
+        if r.get("note"):
+            lines.append(f"note: {r['note']}")
     if r.get("windows"):
         lines.append(f"open windows: {r['windows']}")
     if NEXT.get(r["status"]):
@@ -563,7 +603,7 @@ async def run(goal: str, steps: list[dict[str, Any]], ctx: Context, last: bool =
             return no
         try:
             got = await _run(ctx, goal, steps, object(), "", _terms(me, sight))
-            more = _others(me) if not last else ""
+            more = _since(me) + (_others(me) if not last else "")
             return [got[0] + more, *got[1:]] if isinstance(got, list) else got + more
         finally:
             executor.wheel.done(me, last)
@@ -655,7 +695,7 @@ async def checked_run(goal: str, steps: list[dict[str, Any]], view: str, ctx: Co
             result = await asyncio.to_thread(checked.execute, executor, goal, steps, view, changes_only,
                                              wait_for_stable, timeout, remember, tag=tag, **terms)
             sight.upto = executor.moves.n
-            return _receipt(result) + ("" if last else _others(me))
+            return _receipt(result) + _since(me) + ("" if last else _others(me))
         except ValueError as err:
             return f"status: rejected\nreason: {err}"
         except asyncio.CancelledError:
@@ -692,6 +732,9 @@ async def errand(ctx: Context, goal: str = "", details: Any = None, where: str =
         if e is None:
             return f"You have no errand {id}."
     else:
+        said = await asyncio.to_thread(_spoken_first, me, _sight(ctx, me))
+        if said:
+            return said
         try:
             e = kit.errands.start(me, goal=goal, details=details, where=where, done_when=done_when, limits=limits, minutes=minutes)
         except ValueError as err:

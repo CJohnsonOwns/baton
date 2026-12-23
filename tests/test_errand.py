@@ -436,6 +436,7 @@ class Whose(unittest.TestCase):
             self.assertEqual((tuple(talk.more["tools"]), talk.more.get("web", False)), (("run", "look", "read", "see"), False))
             d.p.answers("\u2717 No.")
             got.answer()
+            d.kit.desk.chat.table["Harlow"] = "NEXT"        # not about what that session is doing
             d.say("Put the Harlow bakery in my notes and tidy them up")
             self.assertTrue(until(lambda: d.brain.req is not None))
             import asyncio

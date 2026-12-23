@@ -25,6 +25,8 @@ if HEADLESS:
     sys.stderr = sys.stderr or _console
 
 from . import hands  # noqa: E402
+from .said import CHATTER
+from .thinking import Thinking
 
 hands.set_dpi_aware()  # before anything measures the screen
 
@@ -110,12 +112,6 @@ class Hints(list):
 
     def __bool__(self) -> bool:
         return True
-
-
-# Things people say to themselves, or to somebody else, when the microphone happens to be open. (Whisper also
-# hears "thank you" in a cough.)
-CHATTER = re.compile(r"^(?:(?:u[mh]+|h+mm*|mm+|mhm|oh+|ah+|wow|whoa|nice|cool|sweet|great|awesome|perfect|sick|damn|huh|okay|ok|yeah|yep|"
-                     r"yes|no|nope|right|alright|so|well|you|bye|haha|lol|thank you|thanks|very much|so much|for watching|good)\s*)+$")
 
 
 class EarWire:
@@ -296,6 +292,7 @@ class EarWire:
         self.we_paused = self.ex.pause("listening")
         self.ex.hush(True)                          # and nothing new starts until they have finished
         self.interp.talking(True)
+        self.interp.answering = time.monotonic() < getattr(server.kit, "asked", 0.0)
         self.point = hands.cursor_pos()
         self.pointing = ""
         self.stage.ear("listening", "")
@@ -303,7 +300,7 @@ class EarWire:
         threading.Thread(target=self._refresh_hints, name="baton-hints", daemon=True).start()
         if server.brain is not None and not self.ex.busy() and not self.ex.listeners_waiting:
             threading.Thread(target=server.brain.warm, daemon=True).start()   # wake it while he is still talking
-        if server.brain is not None and server.brain.state == "thinking" and getattr(server.kit, "desk", None) is not None:
+        if (server.brain is not None and server.brain.state == "thinking" or self.ex.wheel.at_it() is not None) and getattr(server.kit, "desk", None) is not None:
             threading.Thread(target=server.kit.desk.warm, daemon=True).start()     # it is busy: somebody else takes this one
 
     def _describe_point(self, point) -> None:
@@ -460,6 +457,7 @@ def main() -> int:
     ex.hand.start()
     wire = EarWire(cfg)
     wire.start()
+    Thinking(server.stage, ex, kit, server.interp).start()
     if cfg.get("memory", True):
         try:
             from .memory import Memory

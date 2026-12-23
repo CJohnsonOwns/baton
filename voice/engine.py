@@ -20,7 +20,7 @@ import webrtcvad
 
 from . import weights
 from .quick import Pair, Quick, go_first
-from .reading import Reading, better, muddled, tidy
+from .reading import Reading, better, muddled, tidy, words
 
 log = logging.getLogger("baton.voice")
 RATE = 16000
@@ -116,6 +116,8 @@ class Final:
             plain = self._run(audio, "")
             log.info("that reading looked like the names on screen (%.2f sure, repeats %.1f); read it again without them", text.sure, text.squash)
             text = better(text, plain)
+        elif not words(text):
+            text = Reading("", text.sure)       # only full stops: nobody spoke
         log.info("clip %.1f s, loudest %.0f dBFS, %s in %.0f ms", audio.size / RATE,
                  20 * np.log10(max(peak, 1e-5)), self.name, 1000 * (time.perf_counter() - t))
         return text

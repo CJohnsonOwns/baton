@@ -6,6 +6,7 @@ Windows can hold more than one desktop. This makes a second one, opens throwaway
 lets Baton's window code push them around. Your screen, mouse, keyboard and focus are not involved.
 """
 import ctypes
+import os
 import sys
 import threading
 import time
@@ -20,7 +21,8 @@ u = ctypes.WinDLL("user32", use_last_error=True)
 u.CreateDesktopW.restype = wintypes.HANDLE
 u.CreateDesktopW.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
 u.SetThreadDesktop.argtypes = [wintypes.HANDLE]
-NAME = "BatonTest"
+N = int(os.environ.get("BATON_TEST_N", "0"))         # several of these checks at the same time: give each its own number
+NAME = f"BatonTest{N or ''}"
 FORM = ("Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = '{t}'; $f.StartPosition='Manual'; "
         "$f.Location='{x},140'; $f.Size='620,420'; $b = New-Object Windows.Forms.Button; $b.Text='Bright orange button'; $b.Width=300; "
         "$b.Height=60; $f.Controls.Add($b); [void]$f.ShowDialog()")

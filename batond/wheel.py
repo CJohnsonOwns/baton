@@ -135,6 +135,7 @@ class Turn:
     since: float = field(default_factory=time.monotonic)
     last: float = field(default_factory=time.monotonic)
     calls: int = 0                  # calls of theirs that are going on right now
+    resting: bool = False           # its errand was done to the end, so there is probably nothing more to come
 
 
 @dataclass
@@ -145,6 +146,16 @@ class Place:
     here: int = 0                   # calls waiting in it right now; 0 = they went away and may come back
     left: float = 0.0
     sent_away: str = ""
+
+
+@dataclass(eq=False)
+class Word:
+    """Something the user said while a session was only thinking: it gets it with its next call."""
+    said: str
+    pointing: str = ""
+    note: str = ""
+    aside: bool = False             # only good to know: it stops nothing
+    at: float = field(default_factory=time.monotonic)
 
 
 class No(NamedTuple):
@@ -162,6 +173,7 @@ class Wheel:
         self.line: list[Place] = []
         self._first: set[str] = set()           # sessions that are acting on something the user said
         self.stopped: dict[str, str] = {}       # key -> what the user said while that session was only thinking
+        self.words: dict[str, list[Word]] = {}  # key -> what was said for that session and has not reached it yet
         self._own = 0                           # things the user asked for that are being done right now
         self._shown: list = []
         self._n = 0
@@ -236,7 +248,7 @@ class Wheel:
             if t is not None:
                 log.info("%s has left the wheel (%s)", t.who.name, "gone" if not self.alive(t.who.pid) else f"quiet for {time.monotonic() - t.last:.0f} s")
             t = self.turn = Turn(place.who, place.doing, place.errand)
-        t.doing = place.doing
+        t.doing, t.resting = place.doing, False
         t.calls += 1
         self._first.discard(place.who.key)
 
@@ -292,7 +304,7 @@ class Wheel:
         with self._cv:
             t = self.turn
             if t is not None and t.errand is errand:
-                t.errand, t.calls, t.last = None, 0, time.monotonic() - (IDLE - AFTER if soon else 0)
+                t.errand, t.calls, t.last, t.resting = None, 0, time.monotonic() - (IDLE - AFTER if soon else 0), soon
             self._cv.notify_all()
 
     def spoken(self, who: Caller) -> None:
@@ -310,6 +322,9 @@ class Wheel:
         """They have gone, or don't want it any more: their turn and their place in line are free."""
         with self._cv:
             self.stopped.pop(key, None)
+            left = [w for w in self.words.pop(key, []) if not w.aside]
+            if left:                            # (somebody is still waiting to see whether these arrive)
+                self.words[key] = left
             had = self.turn is not None and self.turn.who.key == key
             if had:
                 errand, self.turn = self.turn.errand, None
@@ -331,6 +346,7 @@ class Wheel:
         with self._cv:
             t, self.turn = self.turn, None
             now = time.monotonic()
+            self.words.clear()
             if t is not None and t.errand is None and not t.calls and now - t.last <= IDLE:
                 self.stopped[t.who.key] = "the user said stop after your last queue"
             for p in self.line:
@@ -346,6 +362,38 @@ class Wheel:
         """The session that is in the middle of a job right now, thinking or acting."""
         t = self.turn
         return t if t is not None and (t.errand is not None or t.calls or time.monotonic() - t.last <= IDLE) else None
+
+    def between(self) -> Optional[Turn]:
+        """The session that has the wheel and is thinking about its next queue, if there is one that can be told apart."""
+        t = self.at_it()
+        return t if t is not None and t.errand is None and not t.resting and not t.who.key.startswith("?") else None
+
+    # -- what is said to a session that is only thinking --------------------------------------------------------------
+    def keep(self, key: str, word: Word) -> None:
+        with self._cv:
+            self.words[key] = (self.words.get(key, []) + [word])[-6:]
+            t = self.turn
+            if t is not None and t.who.key == key and not word.aside:
+                t.last = time.monotonic()       # there is something for it to do: its turn isn't over yet
+
+    def hear(self, key: str, asides: bool = False) -> list[Word]:
+        """What has been said for this session since it last called. Without `asides`, only if there is something to act on."""
+        with self._cv:
+            ws = self.words.get(key, [])
+            if not ws or not asides and all(w.aside for w in ws):
+                return []
+            return self.words.pop(key)
+
+    def take_back(self, key: str, word: Word) -> bool:
+        """It never came for it: somebody else will have to. False if it has been delivered."""
+        with self._cv:
+            ws = self.words.get(key, [])
+            if word not in ws:
+                return False
+            ws.remove(word)
+            if not ws:
+                del self.words[key]
+            return True
 
     # -- showing ----------------------------------------------------------------------------------------------------
     def waiting(self) -> list[Place]:

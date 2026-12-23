@@ -315,6 +315,8 @@ class Brain:
         errands = self._part("errands")
         if errands is not None:                         # the user's own request ends a session's errand, wherever it came from
             errands.user_said(words, pointing, did="Baton's own driver is on it")
+        if self.kit is not None:
+            self.kit.asked = 0.0                    # if it had asked something, this is what they have to say to that
         with self._lock:
             want = self.book.wanted(words)
             r = self.req
@@ -935,6 +937,7 @@ class Brain:
         if answer:
             self.stage.bubble(named + answer[:260], "warn" if good is False and not asking else "ok", ttl=min(16.0, 4.0 + len(answer) / 14))
             if asking and self._part("floor") is not None:
+                self.kit.asked = time.monotonic() + 9.0
                 self.kit.floor(9.0)                 # it asked you something: just answer, no key and no phrase
         self._remember(r, answer, good, asking)
 

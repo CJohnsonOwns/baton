@@ -555,10 +555,18 @@ class Executor:
     def busy(self) -> bool:
         return bool(self.cur and self.cur.status in ("running", "paused", "waiting_go"))
 
-    def hand_back(self, words: str, pointing: str = "") -> None:
+    def tell(self, note: str) -> bool:
+        """Something for whoever made the plan that is playing to know. It is in the receipt, and stops nothing."""
+        with self._cv:
+            if not self.busy():
+                return False
+            self.cur.amendments.append(note[:400])
+            return True
+
+    def hand_back(self, words: str, pointing: str = "", note: str = "") -> None:
         """Something the human said that only the caller can handle. If a run is in flight it
         ends now with those words; otherwise they wait for the next listen()."""
-        item = {"said": words, "pointing": pointing, "at": time.monotonic()}
+        item = {"said": words, "pointing": pointing, "note": note, "at": time.monotonic()}
         with self._cv:
             if self.busy():
                 self._interrupt = item
@@ -803,7 +811,7 @@ class Executor:
                 raise Halt("cancelled", self._cancel)
             if self._interrupt:
                 item, self._interrupt = self._interrupt, None
-                raise Halt("user_said", "the user spoke", {"user_said": item["said"], "pointing": item["pointing"]})
+                raise Halt("user_said", "the user spoke", {"user_said": item["said"], "pointing": item["pointing"], "note": item.get("note", "")})
             if self._skip:
                 self._skip = False
                 raise SkipStep()

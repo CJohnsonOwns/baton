@@ -1,6 +1,7 @@
 // The icon moves with the voice. Thirteen numbers arrive fifty times a second while someone is talking to
 // Baton (voice/glow.py: loudness, then twelve bands from chest to hiss) and become light around the icon.
-// Three looks (batond/looks.py): "eclipse", "ribbon" and "ripples". Nothing runs here while it is quiet.
+// Three looks (batond/looks.py): "eclipse", "ribbon" and "ripples". And while somebody is thinking, a spark runs around
+// its rim. Nothing runs here while it is quiet.
 const Voice = (() => {
   const PAD = 48;                                  // room around the icon for the light, in px
   const REACH = 27;                                // the furthest it can throw
@@ -24,6 +25,10 @@ const Voice = (() => {
   let t = 0;
   let waves = [];
   let showing = 0;                                 // the timer of a demonstration
+  let minding = false;                             // somebody is thinking
+  let mind = 0;                                    // how much of that shows: it comes and goes softly
+  let orbit = 0;                                   // where the spark is, in rounds
+  let posed = false;                               // it is held still, to be looked at
 
   function hear(levels) {                          // the real voice: it cuts a demonstration short
     clearInterval(showing);
@@ -35,21 +40,35 @@ const Voice = (() => {
     if (!raf && target.some((x) => x > 0)) { last = heard; raf = requestAnimationFrame(frame); }
   }
 
+  // Somebody has begun to think, or has stopped.
+  function ponder(on) {
+    if (on && !minding && mind < 0.02) orbit = 0.5;                            // it sets off from the top
+    minding = on;
+    if (on && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
+  }
+  const speaking = () => v[0] > 0.004 || waves.length > 0 || target[0] > 0;
+
   function frame(ms) {
-    if (ms - last < 6.5) { raf = requestAnimationFrame(frame); return; }       // 120 pictures a second are plenty, whatever the screen can do
+    if (ms - last < (speaking() ? 6.5 : 14)) { raf = requestAnimationFrame(frame); return; }       // 120 pictures a second are plenty, whatever the screen can do
     const dt = Math.min(0.05, (ms - last) / 1000);
     last = ms;
     if (ms - heard > 250) target.fill(0);          // the voice stopped arriving
     step(dt);
     draw();
-    if (v[0] > 0.004 || waves.length || target[0] > 0) raf = requestAnimationFrame(frame);
+    if (speaking() || minding || mind > 0.02) raf = requestAnimationFrame(frame);
     else rest();
   }
   function rest() {
     raf = 0;
     v.fill(0);
     slow = 0;
+    mind = 0;
     g.clearRect(0, 0, canvas.width, canvas.height);
+    hush();
+  }
+  let loud = false;                                // the bars are the voice right now
+  function hush() {
+    loud = false;
     document.getElementById('dock').classList.remove('voiced');
     pill.style.removeProperty('--heat');
     for (const b of bars) b.style.height = '';
@@ -58,6 +77,8 @@ const Voice = (() => {
   function step(dt) {
     t += dt;
     since += dt;
+    mind += ((minding && !speaking() ? 1 : 0) - mind) * (1 - Math.exp(-dt / 0.12));
+    orbit += dt / (1.15 * Math.sqrt(pill.offsetWidth / 36) ** 0.8);             // a longer way round takes a little longer
     const up = 1 - Math.exp(-dt / 0.022);
     const down = 1 - Math.exp(-dt / 0.13);
     for (let i = 0; i < 13; i += 1) v[i] += (target[i] - v[i]) * (target[i] > v[i] ? up : down);
@@ -134,14 +155,17 @@ const Voice = (() => {
     canvas.style.top = `${r.top - top.top - PAD}px`;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    document.getElementById('dock').classList.add('voiced');
-    pill.style.setProperty('--heat', `${Math.round(75 * v[0])}%`);
-    [[1, 4], [5, 8], [9, 12]].forEach(([a, b], i) => {
-      let sum = 0;
-      for (let k = a; k <= b; k += 1) sum += v[k];
-      bars[i].style.height = `${4 + 17 * Math.min(1, (sum / (b - a + 1)) * [1, 1.25, 1.5][i])}px`;
-    });
-    if (calm.matches) return;
+    if (speaking()) {
+      loud = true;
+      document.getElementById('dock').classList.add('voiced');
+      pill.style.setProperty('--heat', `${Math.round(75 * v[0])}%`);
+      [[1, 4], [5, 8], [9, 12]].forEach(([a, b], i) => {
+        let sum = 0;
+        for (let k = a; k <= b; k += 1) sum += v[k];
+        bars[i].style.height = `${4 + 17 * Math.min(1, (sum / (b - a + 1)) * [1, 1.25, 1.5][i])}px`;
+      });
+    } else if (loud) hush();
+    if (calm.matches && !posed) return;
     g.translate(PAD, PAD);
     const pts = around(r.width, r.height);
     // It may not leave the screen: near an edge the light is squeezed instead of cut off.
@@ -155,7 +179,8 @@ const Voice = (() => {
     });
     const fit = (d, i) => room[i] * Math.tanh(d / room[i]);
     const wide = Math.min(1, 0.62 + 24 / r.width);       // around a long sentence it keeps lower
-    ({ eclipse, ribbon, ripples })[look](pts, fit, wide);
+    if (speaking()) ({ eclipse, ribbon, ripples })[look](pts, fit, wide);
+    if (mind > 0.02) spark(pts, fit);
     g.globalCompositeOperation = 'destination-out';      // nothing shows through the icon itself
     trace(pts, pts.map(() => -0.5));
     g.fill();
@@ -179,6 +204,54 @@ const Voice = (() => {
     blur(9, `rgba(0, 0, 0, ${0.42 * v[0]})`);
     blur(22, `rgba(${ORANGE}, ${0.85 * v[0]})`);
     blur(9, `rgba(${ORANGE}, ${0.75 * v[0]})`);
+  }
+
+  // Thinking: one spark with a long tail, round and round just outside the rim, like a planet around the black disc.
+  function spark(pts, fit) {
+    const n = pts.length;
+    const at = (x, off) => {                       // a point on the way round, in between two points if need be
+      const i = Math.floor(x);
+      const f = x - i;
+      const a = ((i % n) + n) % n;
+      const b = (a + 1) % n;
+      const da = fit(off, a);
+      const db = fit(off, b);
+      return [(pts[a].x + pts[a].nx * da) * (1 - f) + (pts[b].x + pts[b].nx * db) * f, (pts[a].y + pts[a].ny * da) * (1 - f) + (pts[b].y + pts[b].ny * db) * f];
+    };
+    const head = (orbit % 1) * n;
+    const tail = Math.round(n * 0.66);
+    const OUT = 3.6;
+    trace(pts, pts.map((p, i) => fit(OUT, i)));    // the way it goes, faintly, with a dark breath so it reads on a white page
+    g.lineWidth = 3.4;
+    g.strokeStyle = `rgba(0, 0, 0, ${0.16 * mind})`;
+    g.stroke();
+    g.lineWidth = 1.2;
+    g.strokeStyle = `rgba(${ORANGE}, ${0.34 * mind})`;
+    g.stroke();
+    g.lineCap = 'round';
+    for (const [grow, dim] of [[5, 0.32], [0, 1]]) {                          // its glow, then the spark itself
+      for (let k = tail; k > 0; k -= 1) {
+        const f = 1 - k / tail;                    // 0 at the end of the tail, 1 at the head
+        const [x0, y0] = at(head - k, OUT);
+        const [x1, y1] = at(head - k + 1, OUT);
+        const hot = dim < 1 ? 0 : Math.max(0, (f - 0.84) / 0.16);
+        g.beginPath();
+        g.moveTo(x0, y0);
+        g.lineTo(x1, y1);
+        g.lineWidth = 0.9 + (2.7 + grow) * f * f;
+        g.strokeStyle = `rgba(255, ${Math.round(106 + 134 * hot)}, ${Math.round(19 + 205 * hot)}, ${f ** 1.25 * mind * dim})`;
+        g.stroke();
+      }
+    }
+    const [x, y] = at(head, OUT);
+    const light = g.createRadialGradient(x, y, 0, x, y, 15);
+    light.addColorStop(0, `rgba(255, 250, 245, ${mind})`);
+    light.addColorStop(0.1, `rgba(255, 238, 222, ${mind})`);
+    light.addColorStop(0.2, `rgba(255, 132, 48, ${0.95 * mind})`);
+    light.addColorStop(0.42, `rgba(${ORANGE}, ${0.5 * mind})`);
+    light.addColorStop(1, `rgba(${ORANGE}, 0)`);
+    g.fillStyle = light;
+    g.fillRect(x - 15, y - 15, 30, 30);
   }
 
   // The icon is the black disc; the voice is the corona streaming out from behind it.
@@ -276,5 +349,14 @@ const Voice = (() => {
     draw();
     setInterval(draw, 100);                        // the icon may still be growing
   }
-  return { hear, wear, hold, LOOKS, get look() { return look; }, get awake() { return raf !== 0; }, get level() { return v[0]; } };
+  function pose(where) {                           // the spark, held still at one part of its round
+    cancelAnimationFrame(raf);
+    raf = -1;                                      // (nothing else may start it)
+    mind = 1;
+    posed = true;
+    orbit = where;
+    draw();
+    setInterval(draw, 100);
+  }
+  return { hear, wear, hold, ponder, pose, LOOKS, get mind() { return mind; }, get look() { return look; }, get awake() { return raf !== 0; }, get level() { return v[0]; } };
 })();

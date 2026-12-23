@@ -17,12 +17,12 @@ import urllib.request
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tests.hidden_desktop import FORM, NAME, check, u
+from tests.hidden_desktop import N, FORM, NAME, check, u
 from tests.providers import Provider, Say, Use
 import tests.hidden_desktop as shared
 
 ROOT = Path(__file__).resolve().parent.parent
-PORT = 8395
+PORT = 8395 + 10 * N                                     # upwards: a running Baton is on 8377
 URL = f"http://127.0.0.1:{PORT}"
 
 

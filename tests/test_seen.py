@@ -12,7 +12,7 @@ from unittest.mock import patch
 from tests.sim import Desktop, StubBrain, Win
 from batond import grammar, server, uia
 from batond.mask import GONE, mask
-from batond.said import Heard, join, stop_in, unfinished
+from batond.said import Heard, join, not_for_you, stop_in, unfinished
 from batond.sight import Sight
 
 FAKE_KEY = "sk-ant-api03-" + "Xy9" * 12         # made up
@@ -93,6 +93,20 @@ class HalfASentence(unittest.TestCase):
             self.assertEqual(d.say("draw me a boat"), "upstream")
             self.assertEqual(d.brain.asked[0][0], "Can you draw me a boat")
 
+    def test_cut_off_before_the_last_word(self):
+        """"The film is done processing, you can hit", and then a breath."""
+        said = "The film is done processing, you can hit"
+        for words in (said, "You can hit.", "Okay, then press", "And then you can just click", "Could you please type", "I want you to hit", "Scroll down and select"):
+            self.assertTrue(unfinished(words), words)
+        for words in ("Just make the post for me, I'll hit submit if you don't want to.", "You don't have to.", "Do it the way I used to.", "Tell me which button to press", "Make a big red button you can press.",
+                      "Do a right click", "You choose.", "Show me something I can use", "Which one should I pick?", "Skip it if you have to."):
+            self.assertFalse(unfinished(words), words)
+        with Desktop(brain=StubBrain()) as d:
+            self.assertEqual(d.interp.judge(said), "open")              # so the ear waits longer before it calls it a sentence
+            self.assertEqual(d.say(said), "held")
+            self.assertEqual(d.say("submit."), "upstream")
+            self.assertEqual([a[0] for a in d.brain.asked], [said + " submit."])
+
     def test_whole_commands_that_end_oddly_still_run(self):
         with Desktop(brain=StubBrain()) as d:
             self.assertEqual(d.say("Open Notepad and"), "local")
@@ -137,8 +151,16 @@ class Stopping(unittest.TestCase):
             self.assertEqual((how, d.brain.asked), ("local", []))
             self.assertIn(("arrange", "soffice.bin", "minimized", None), d.log)
 
+    def test_they_take_over(self):
+        """No model is needed to understand that. And nobody has to be told that they are going to drive."""
+        with Desktop(brain=StubBrain()) as d:
+            how, took, live = self._busy(d, "Cancel all the pending actions, I'm going to drive.")
+            live.done.wait(3)
+            self.assertEqual((how, live.result["status"], d.brain.asked), ("steer", "cancelled", []))
+            self.assertLess(took, 0.5)
+
     def test_things_that_only_sound_like_it(self):
-        for words in ("Stop the music", "Don't stop", "Stop when it's done", "Is there a bus stop near here?", "Tell me when to stop"):
+        for words in ("Cancel my order", "Cancel all my plans for tonight", "Stop the music", "Don't stop", "Stop when it's done", "Is there a bus stop near here?", "Tell me when to stop"):
             self.assertIsNone(stop_in(words), words)
 
     def test_wait_stands_still_and_go_on_goes_on(self):
@@ -184,6 +206,41 @@ class Stopping(unittest.TestCase):
             self.assertEqual((live.result["status"], d.brain.asked), ("done", []))
 
 
+class NotForBaton(unittest.TestCase):
+    """"Sorry, I was talking to myself, just keep going" stopped what it asked to go on with."""
+
+    def test_what_takes_it_back(self):
+        for words, rest in (("Uh, sorry, no, I, I, I was talking to myself, uh, continue, just keep going what we were doing, ignore me.", ""), ("Damn, I just, oh sorry, I'm not talking to you.", ""),
+                            ("Ignore me.", ""), ("That wasn't for you, keep going.", ""), ("Never mind me", ""), ("Sorry, I was talking to myself. Can you open Notepad?", "Can you open Notepad"),
+                            ("Ignore what I just said, make it blue", "make it blue"), ("Write a story about a man talking to myself", None), ("Send it to the guy I was talking to", None),
+                            ("Ignore that error and continue", None), ("Keep going", None), ("Never mind", None)):
+            self.assertEqual(not_for_you(words), rest, words)
+
+    def test_it_goes_on(self):
+        with Desktop(brain=StubBrain()) as d:
+            d.on_key = lambda ch: time.sleep(0.002)
+            live = d.ex.begin("Painting", owner="brain")
+            live.add({"do": "type", "text": "y" * 200})
+            live.close()
+            until(lambda: d.landed)
+            self.assertEqual(d.interp.handle("Sorry, I was talking to myself, keep going"), "steer")
+            live.done.wait(5)
+            self.assertEqual((live.result["status"], d.brain.asked), ("done", []))
+            self.assertIn("not talking to you", live.result["amendments"][0])
+
+    def test_the_real_request_in_it_is_done(self):
+        with Desktop(brain=StubBrain()) as d:
+            self.assertEqual(d.say("Sorry, I was talking to my neighbour. Minimize LibreOffice"), "local")
+            self.assertEqual(d.log, [("arrange", "soffice.bin", "minimized", None)])
+
+    def test_it_was_already_at_work_on_it(self):
+        with Desktop(brain=StubBrain()) as d:
+            d.say("Where did I put that thing")
+            d.brain.req = SimpleNamespace(words="Where did I put that thing", dropped=False)
+            self.assertEqual(d.say("Oh, I was talking to myself"), "upstream")
+            self.assertIn("not meant for you", d.brain.asked[-1][2])
+
+
 class WhatWasHeard(unittest.TestCase):
     """The recogniser once recited the tabs on screen ("Modified. Unmodified.") instead of what was said."""
 
@@ -199,6 +256,16 @@ class WhatWasHeard(unittest.TestCase):
         self.assertEqual(str(got), "Can you write a shopping list?")
         lost = better(echo, Reading("Modified.", sure=-1.4, squash=1.0))
         self.assertEqual((str(lost), lost.clear), ("", False))
+
+    def test_a_noise_that_came_out_as_words(self):
+        """An open microphone in a noisy room: what each of these really was, nobody knows."""
+        from voice.reading import Reading, better, loops, muddled
+        for text, sure in (("Clip Clip Clip Clip Clip", -1.09), ("Clip Clip Clip Clip", -1.22), ("And it was in the other one then", -1.3)):
+            heard = Reading(text, sure=sure)
+            self.assertTrue(muddled(heard, []), text)
+            self.assertEqual((str(better(heard, heard)), better(heard, heard).clear), ("", False), text)
+        for text, sure in (("No no no no", -0.6), ("Go go go go", -0.5), ("Can you open the second one", -0.48), ("ha ha ha ha", -0.2)):
+            self.assertFalse(loops(Reading(text, sure=sure)), text)
 
     def test_hints_from_a_window_full_of_tabs(self):
         w = Win("Untitled - Notepad", "notepad.exe", [["tab", f"note {i}. Modified."] for i in range(30)] + [["button", "Libra profile"]])

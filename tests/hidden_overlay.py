@@ -15,12 +15,12 @@ import urllib.request
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tests.hidden_desktop import NAME, check, u
+from tests.hidden_desktop import N, NAME, check, u
 from tests.sim import Desktop
 from batond import server
 
 ROOT = Path(__file__).resolve().parent.parent
-PORT, DEBUG = 8397, 8396
+PORT, DEBUG = 8397 + 10 * N, 8396 + 10 * N              # upwards: a running Baton is on 8377
 
 
 async def talk(url, *scripts):
@@ -52,8 +52,11 @@ def main():
     u.CreateDesktopW(NAME, None, None, 0, 0x10000000, None)
     with Desktop() as d, TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         serve = uvicorn.Server(uvicorn.Config(server.mcp.streamable_http_app(), host="127.0.0.1", port=PORT, log_level="error"))
-        threading.Thread(target=serve.run, daemon=True).start()
+        up = threading.Thread(target=serve.run, daemon=True)
+        up.start()
         while not serve.started:
+            if not up.is_alive():
+                sys.exit(f"port {PORT} is taken")
             time.sleep(0.05)
         exe = ROOT / "overlay" / "node_modules" / "electron" / "dist" / "electron.exe"
         s = win32process.STARTUPINFO()
@@ -86,6 +89,12 @@ def main():
             time.sleep(0.5)
             check("pressing the X puts it away", d.stage.state["card"] is None)
             check("and it has gone", not any(ask("document.getElementById('sheet').hidden ? '' : 'still there'")))
+
+            d.stage.set(errand={"id": "e1", "who": "Codex", "goal": "Book a table"}, line=["Claude Code"])
+            time.sleep(0.4)
+            chips = ask("[...document.querySelectorAll('.chip')].map(c => c.innerText.trim()).join('|')")
+            check("whose errand it is, and who is waiting", all(c == "Errand for Codex|Claude Code is waiting" for c in chips), str(chips))
+            d.stage.set(errand=None, line=[])
 
             d.kit.timers.add(300, "tea")
             time.sleep(0.4)
@@ -158,6 +167,29 @@ def main():
                 time.sleep(2.5)
                 still = ask("Voice.awake || document.getElementById('dock').classList.contains('voiced')")
                 check("and is still when the voice is", not any(still), str(still))
+            # Thinking, with the microphone open: that used to hide it.
+            d.stage.set(thinking="Baton")
+            time.sleep(0.5)
+            state = "JSON.stringify({ dots: document.querySelector('#orb i').offsetWidth === 5, spark: Voice.mind > 0.9, says: document.getElementById('p-text').textContent, wide: document.getElementById('p-wrap').offsetWidth > 20 })"
+            seen = [json.loads(s) for s in ask(state)]
+            check("thinking: a spark around the icon, on one screen, and nothing written yet", sum(s["spark"] for s in seen) == 1 and all(s["dots"] for s in seen) and not any(s["wide"] for s in seen), str(seen))
+            time.sleep(0.9)
+            seen = [json.loads(s) for s in ask(state)]
+            check("after a moment it says so", all(s["wide"] and s["says"] == "Thinking" for s in seen), str(seen))
+            cost = """new Promise((done) => { let n = 0, worst = 0, was = performance.now(); const t0 = was;
+              const look = (now) => { n += 1; worst = Math.max(worst, now - was); was = now; if (now - t0 < 1000) requestAnimationFrame(look); else done(JSON.stringify({ frames: n, worst: Math.round(worst) })); };
+              requestAnimationFrame(look); })"""
+            busy = [json.loads(s) for s in ask_all(pages, cost)]
+            check("without a hitch", max(b["worst"] for b in busy) < 80, str(busy))
+            d.stage.set(thinking="Opus 5.6")
+            threading.Thread(target=speak, daemon=True).start()
+            time.sleep(1.2)
+            check("the voice goes before it", any(ask("Voice.level > 0.05 && Voice.mind < 0.1")) and all("Opus 5.6 is thinking" == s for s in ask("document.getElementById('p-text').textContent")))
+            time.sleep(2.2)
+            d.stage.set(thinking="")
+            time.sleep(1.0)
+            still = ask("Voice.awake || document.getElementById('dock').classList.contains('thinks') || document.getElementById('p-wrap').offsetWidth > 20")
+            check("and nothing moves when the thinking is over", not any(still), str(still))
             d.stage.set(mic=False)
             d.stage.set(mode="dictating")
             time.sleep(0.4)

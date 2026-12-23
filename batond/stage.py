@@ -35,6 +35,7 @@ class Stage:
             "next": [],        # [{id, name}]: what is waiting its turn
             "line": [],        # names of the sessions waiting for the one at the wheel (wheel.py)
             "errand": None,    # {id, who, goal}: a session's errand that is being done (errand.py)
+            "thinking": "",    # who is working out what to do next ("Baton", "Opus 5.6", "Claude Code"), while nothing moves (thinking.py)
             "look": "",        # how the light around the icon moves with the voice (looks.py)
         }
 

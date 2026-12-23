@@ -3,7 +3,7 @@ and the checklist is the controls."""
 import os
 from pathlib import Path
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 
 ROOT = Path(__file__).resolve().parent.parent
 # Where settings, memory and logs live. Tests point this somewhere else, so they can run beside the real one.

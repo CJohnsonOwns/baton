@@ -113,7 +113,7 @@ BACKGROUND web | <a name for it, two or three words> | <the job, in full>   a se
 BACKGROUND files | <name> | <the job, in full>   a separate job that is only about reading, sorting or writing files.
 QUESTION: <your answer>   a question you can answer right now from what you know or from the state of the job given to you, in plain words, at most 60 words. How far it is, what is left, a fact, a sum, a word. Never guess at anything on their screen, in their files or that may have changed lately: a current fact is BACKGROUND web.
 STOP   they want the work stopped.
-IGNORE   plainly not meant for Baton: talk with somebody else, or a video.
+IGNORE   nothing in it for Baton: talk with somebody else, a video, or a loose remark to themselves that asks for nothing, corrects nothing and tells nothing the job needs ("hm, let me think", "where did I leave my coffee", "or maybe it was Tuesday"). A bare scrap with no link to the job is one too. A complaint, a doubt about what is being done, or a fact for the job is not: that is CHANGE.
 
 When you can't tell whether it belongs to the job in hand, say CHANGE."""
 _LINE = re.compile(r"^\W*(CHANGE|NEXT|BACKGROUND|QUESTION|STOP|IGNORE)\b[\s:|]*(?:(web|files?)\b[\s:|]*)?(.*)$", re.S)
